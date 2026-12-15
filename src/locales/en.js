@@ -177,7 +177,7 @@ module.exports = {
   'set.shownPresets.count': '{shown} of {total} shown',
   'set.shownPresets.desc': 'Which built-in presets appear in the pickers. Your own editors always appear.',
   'set.editors.name': 'Your editors',
-  'set.editors.desc': 'Named presets for the dropdown above. Placeholders: {abs} {path} {line} {name} {project} {jetbrainsProduct} {root} {gitRemote} {gitSha} {gitBranch}.',
+  'set.editors.desc': 'Named presets for the dropdown above. Placeholders: {abs} {path} {line} {name} {fqn} {project} {jetbrainsProduct} {root} {gitRemote} {gitSha} {gitBranch}.',
   'set.editors.add': '+ Add editor',
   'set.statusBar.name': 'Show editor in status bar',
   'set.statusBar.desc': 'Show the active editor preset in the status bar; click it to switch without opening settings.',

@@ -27,6 +27,7 @@ const { registerActions, menuActions } = require('./shared/actions');
 const { LINK_ACTIONS } = require('./link-actions');
 const { ownsLink } = require('./shared/link-owner');
 const { resolveGit, resolveGitDir } = require('./git');
+const { createFqnTracker } = require('./fqn');
 
 // Which root token and which bindings are this plugin's, as the shared modules name them.
 const OWNER = 'code';
@@ -495,7 +496,9 @@ class CodeLinkerPlugin extends Plugin {
     for (const lang of this.languages) {
       if (!enabled.has(lang.id)) continue;
       const pats = lang.patterns.map((p) => [p.regex.source, p.regex.flags, p.kind, p.kindGroup, p.nameGroup]);
-      parts.push([lang.id, lang.extensions, pats]);
+      const part = [lang.id, lang.extensions, pats];
+      if (lang.fqn) part.push([lang.fqn.package ? lang.fqn.package.source : '', lang.fqn.separator, [...lang.fqn.containers]]);
+      parts.push(part);
     }
     // The size limit gates parsing too, so changing it must invalidate the cache.
     return JSON.stringify([this.settings.maxFileSizeKb, parts]);
@@ -913,8 +916,13 @@ class CodeLinkerPlugin extends Plugin {
       const patterns = [];
       for (const p of def.patterns || []) {
         try {
+          // `d` gives the match's capture positions, which the FQN tracker uses to tell
+          // a container's body brace apart from braces in its annotations.
+          const flags = p.flags || '';
+          const wantsFqn = def.fqn && typeof def.fqn === 'object';
+          const withIndices = wantsFqn && !flags.includes('d') ? flags + 'd' : flags;
           patterns.push({
-            regex: new RegExp(p.re, p.flags || ''),
+            regex: new RegExp(p.re, withIndices),
             kind: p.kind,
             kindGroup: p.kindGroup,
             nameGroup: p.nameGroup,
@@ -923,10 +931,28 @@ class CodeLinkerPlugin extends Plugin {
           this.languageErrors.push({ id: def.id, error: `bad regex: ${e.message}` });
         }
       }
+      // Optional: fully-qualified names (the {fqn} placeholder). `package` captures the
+      // prefix; `containers` are the declaration kinds that open a named scope.
+      let fqn = null;
+      if (def.fqn && typeof def.fqn === 'object') {
+        let packageRe = null;
+        if (typeof def.fqn.package === 'string') {
+          try {
+            packageRe = new RegExp(def.fqn.package);
+          } catch (e) {
+            this.languageErrors.push({ id: def.id, error: `bad fqn package regex: ${e.message}` });
+          }
+        }
+        fqn = {
+          package: packageRe,
+          separator: typeof def.fqn.separator === 'string' && def.fqn.separator ? def.fqn.separator : '.',
+          containers: new Set(Array.isArray(def.fqn.containers) ? def.fqn.containers.map(String) : []),
+        };
+      }
       // Optional: the Prism grammar id used to highlight this language in hover
       // previews (e.g. "rust"). Built-ins are mapped by PRISM_LANG instead.
       const prism = typeof def.prism === 'string' ? def.prism.trim() : '';
-      out.push({ id: def.id, name: def.name || def.id, extensions, patterns, prism });
+      out.push({ id: def.id, name: def.name || def.id, extensions, patterns, prism, fqn });
     }
     this.languages = out;
   }
@@ -1080,25 +1106,56 @@ class CodeLinkerPlugin extends Plugin {
     return new Promise((resolve, reject) => {
       const stream = fs.createReadStream(abs, { encoding: 'utf8' });
       const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+      // One tracker per language that opts into FQNs; files are normally claimed by one
+      // language, but overlapping extensions must not mix their scope stacks.
+      const trackers = new Map();
+      for (const lang of langs) {
+        const tracker = createFqnTracker(lang);
+        if (tracker) trackers.set(lang.id, tracker);
+      }
+      const base = nodePath.basename(rel).replace(/\.[^.]+$/, '');
       let i = 0;
       rl.on('line', (line) => {
         i++;
-        if (line.length > MAX_PARSE_LINE_LENGTH) return;
-        for (const lang of langs) {
-          for (const p of lang.patterns) {
-            p.regex.lastIndex = 0;
-            const m = p.regex.exec(line);
-            if (!m) continue;
-            let name, kind;
-            if (p.kindGroup != null) {
-              kind = m[p.kindGroup];
-              name = m[p.nameGroup != null ? p.nameGroup : 2];
-            } else {
-              kind = p.kind || 'type';
-              name = m[p.nameGroup != null ? p.nameGroup : 1];
+        const decls = [];
+        for (const tracker of trackers.values()) tracker.beginLine(line);
+        if (line.length <= MAX_PARSE_LINE_LENGTH) {
+          for (const lang of langs) {
+            for (const p of lang.patterns) {
+              p.regex.lastIndex = 0;
+              const m = p.regex.exec(line);
+              if (!m) continue;
+              let name, kind, end;
+              if (p.kindGroup != null) {
+                kind = m[p.kindGroup];
+                const ng = p.nameGroup != null ? p.nameGroup : 2;
+                name = m[ng];
+                end = m.indices && m.indices[ng] ? m.indices[ng][1] : null;
+              } else {
+                kind = p.kind || 'type';
+                const ng = p.nameGroup != null ? p.nameGroup : 1;
+                name = m[ng];
+                end = m.indices && m.indices[ng] ? m.indices[ng][1] : null;
+              }
+              if (!name) continue;
+              const tracker = trackers.get(lang.id);
+              const entry = { name, kind, lang: lang.id, path: rel, line: i };
+              if (tracker) {
+                entry.fqn = tracker.fqnFor(name);
+                decls.push({ lang: lang.id, kind, name, end });
+                // The file entry carries the base name; when a top-level container has
+                // that name, {fqn} resolves to its fully-qualified name too.
+                if (tracker.atTopLevel() && tracker.isContainer(kind) && name === base && entries[0] && entries[0].kind === 'file') {
+                  entries[0].fqn = entry.fqn;
+                }
+              }
+              entries.push(entry);
             }
-            if (name) entries.push({ name, kind, lang: lang.id, path: rel, line: i });
           }
+        }
+        for (const lang of langs) {
+          const tracker = trackers.get(lang.id);
+          if (tracker) tracker.endLine(line, decls.filter((d) => d.lang === lang.id));
         }
       });
       rl.on('close', resolve);
@@ -1137,6 +1194,7 @@ class CodeLinkerPlugin extends Plugin {
       .replace(/{line}/g, line)
       .replace(/{name}/g, encodeURIComponent(e.name))
       .replace(/{project}/g, encodeURIComponent(project))
+      .replace(/{fqn}/g, encodeURIComponent(e.fqn || e.name))
       .replace(/{(?:jetbrainsProduct|product)}/g, product)
       .replace(/{gitRemote}/g, git ? git.remote : '')
       .replace(/{gitSha}/g, git ? git.sha : '')

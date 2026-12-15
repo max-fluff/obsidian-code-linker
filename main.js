@@ -1915,6 +1915,134 @@ var require_git = __commonJS({
   }
 });
 
+// src/fqn.js
+var require_fqn = __commonJS({
+  "src/fqn.js"(exports2, module2) {
+    "use strict";
+    function createBraceScanner() {
+      let blockComment = false;
+      let textBlock = false;
+      return {
+        inComment: () => blockComment || textBlock,
+        scan(line) {
+          const out = [];
+          let i = 0;
+          while (i < line.length) {
+            if (blockComment) {
+              const end = line.indexOf("*/", i);
+              if (end === -1)
+                break;
+              blockComment = false;
+              i = end + 2;
+              continue;
+            }
+            if (textBlock) {
+              const end = line.indexOf('"""', i);
+              if (end === -1)
+                break;
+              textBlock = false;
+              i = end + 3;
+              continue;
+            }
+            const c = line[i];
+            if (c === "/" && line[i + 1] === "/")
+              break;
+            if (c === "/" && line[i + 1] === "*") {
+              blockComment = true;
+              i += 2;
+              continue;
+            }
+            if (c === '"' && line.startsWith('"""', i)) {
+              textBlock = true;
+              i += 3;
+              continue;
+            }
+            if (c === '"' || c === "'") {
+              const quote = c;
+              i++;
+              while (i < line.length) {
+                if (line[i] === "\\") {
+                  i += 2;
+                  continue;
+                }
+                if (line[i] === quote) {
+                  i++;
+                  break;
+                }
+                i++;
+              }
+              continue;
+            }
+            if (c === "{")
+              out.push({ pos: i, delta: 1 });
+            else if (c === "}")
+              out.push({ pos: i, delta: -1 });
+            i++;
+          }
+          return out;
+        }
+      };
+    }
+    function createFqnTracker2(lang) {
+      const cfg = lang && lang.fqn;
+      if (!cfg)
+        return null;
+      const containers = cfg.containers;
+      const separator = cfg.separator || ".";
+      const braces = createBraceScanner();
+      let pkg = "";
+      let depth = 0;
+      const scopes = [];
+      const pending = [];
+      return {
+        // Read a package/namespace prefix before the line's declarations are named.
+        beginLine(line) {
+          if (cfg.package && !braces.inComment()) {
+            const m = cfg.package.exec(line);
+            if (m && m[1])
+              pkg = m[1];
+          }
+        },
+        fqnFor(name) {
+          return [pkg, ...scopes.map((s) => s.name), name].filter(Boolean).join(separator);
+        },
+        atTopLevel() {
+          return scopes.length === 0;
+        },
+        isContainer(kind) {
+          return containers.has(kind);
+        },
+        // Advance the scope over one line. `decls` are the { kind, name, end } matches read
+        // from it; `end` is the column just past the name, so a brace in an annotation before
+        // the name is not mistaken for the container body.
+        endLine(line, decls) {
+          for (const p of pending)
+            p.after = 0;
+          for (const d of decls) {
+            if (containers.has(d.kind))
+              pending.push({ name: d.name, after: d.end != null ? d.end : 0 });
+          }
+          if (pending.length > 1)
+            pending.sort((a, b) => a.after - b.after);
+          for (const ev of braces.scan(line)) {
+            if (ev.delta > 0) {
+              depth++;
+              if (pending.length && pending[0].after <= ev.pos) {
+                scopes.push({ name: pending.shift().name, depth });
+              }
+            } else {
+              depth = Math.max(0, depth - 1);
+              while (scopes.length && scopes[scopes.length - 1].depth > depth)
+                scopes.pop();
+            }
+          }
+        }
+      };
+    }
+    module2.exports = { createFqnTracker: createFqnTracker2 };
+  }
+});
+
 // languages/csharp.json
 var require_csharp = __commonJS({
   "languages/csharp.json"(exports2, module2) {
@@ -2021,6 +2149,11 @@ var require_java = __commonJS({
       id: "java",
       name: "Java",
       extensions: [".java"],
+      fqn: {
+        package: "^\\s*package\\s+([A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*)*)\\s*;",
+        separator: ".",
+        containers: ["class", "interface", "enum", "record"]
+      },
       patterns: [
         {
           re: "^\\s*(?:@[A-Za-z_][\\w.]*(?:\\([^)]*\\))?\\s+)*(?:(?:public|protected|private|abstract|final|static|sealed|non-sealed|strictfp)\\s+)*(class|interface|enum|record)\\s+([A-Za-z_$][\\w$]*)",
@@ -4766,14 +4899,19 @@ var require_api = __commonJS({
     var { splitTarget: splitTarget2 } = require_markdown();
     var { bindingOwner: bindingOwner2, ownsBinding: ownsBinding2 } = require_binding();
     var OWNER2 = "code";
-    var pick = (e) => ({ name: e.name, kind: e.kind, lang: e.lang, path: e.path, line: e.line });
+    var pick = (e) => {
+      const out = { name: e.name, kind: e.kind, lang: e.lang, path: e.path, line: e.line };
+      if (e.fqn)
+        out.fqn = e.fqn;
+      return out;
+    };
     module2.exports = {
       buildApi() {
         const plugin = this;
         return {
           version: this.manifest.version,
           codeRoot: () => this.codeRoot(),
-          // Every indexed entry: { name, kind, lang, path, line }.
+          // Every indexed entry: { name, kind, lang, path, line, fqn? }.
           getEntries: () => this.index.map(pick),
           // One row per indexed file: { name, path, lang, entries }.
           getFiles: () => this.apiFiles(),
@@ -5036,7 +5174,7 @@ var require_en = __commonJS({
       "set.shownPresets.count": "{shown} of {total} shown",
       "set.shownPresets.desc": "Which built-in presets appear in the pickers. Your own editors always appear.",
       "set.editors.name": "Your editors",
-      "set.editors.desc": "Named presets for the dropdown above. Placeholders: {abs} {path} {line} {name} {project} {jetbrainsProduct} {root} {gitRemote} {gitSha} {gitBranch}.",
+      "set.editors.desc": "Named presets for the dropdown above. Placeholders: {abs} {path} {line} {name} {fqn} {project} {jetbrainsProduct} {root} {gitRemote} {gitSha} {gitBranch}.",
       "set.editors.add": "+ Add editor",
       "set.statusBar.name": "Show editor in status bar",
       "set.statusBar.desc": "Show the active editor preset in the status bar; click it to switch without opening settings.",
@@ -5219,7 +5357,7 @@ var require_ru = __commonJS({
       "set.shownPresets.count": "\u043F\u043E\u043A\u0430\u0437\u0430\u043D\u043E: {shown} \u0438\u0437 {total}",
       "set.shownPresets.desc": "\u041A\u0430\u043A\u0438\u0435 \u0432\u0441\u0442\u0440\u043E\u0435\u043D\u043D\u044B\u0435 \u043F\u0440\u0435\u0441\u0435\u0442\u044B \u043F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u044E\u0442\u0441\u044F \u0432 \u043F\u0438\u043A\u0435\u0440\u0430\u0445. \u0412\u0430\u0448\u0438 \u0440\u0435\u0434\u0430\u043A\u0442\u043E\u0440\u044B \u043F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u044E\u0442\u0441\u044F \u0432\u0441\u0435\u0433\u0434\u0430.",
       "set.editors.name": "\u0412\u0430\u0448\u0438 \u0440\u0435\u0434\u0430\u043A\u0442\u043E\u0440\u044B",
-      "set.editors.desc": "\u0418\u043C\u0435\u043D\u043E\u0432\u0430\u043D\u043D\u044B\u0435 \u043F\u0440\u0435\u0441\u0435\u0442\u044B \u0434\u043B\u044F \u0441\u043F\u0438\u0441\u043A\u0430 \u0432\u044B\u0448\u0435. \u041F\u043B\u0435\u0439\u0441\u0445\u043E\u043B\u0434\u0435\u0440\u044B: {abs} {path} {line} {name} {project} {jetbrainsProduct} {root} {gitRemote} {gitSha} {gitBranch}.",
+      "set.editors.desc": "\u0418\u043C\u0435\u043D\u043E\u0432\u0430\u043D\u043D\u044B\u0435 \u043F\u0440\u0435\u0441\u0435\u0442\u044B \u0434\u043B\u044F \u0441\u043F\u0438\u0441\u043A\u0430 \u0432\u044B\u0448\u0435. \u041F\u043B\u0435\u0439\u0441\u0445\u043E\u043B\u0434\u0435\u0440\u044B: {abs} {path} {line} {name} {fqn} {project} {jetbrainsProduct} {root} {gitRemote} {gitSha} {gitBranch}.",
       "set.editors.add": "+ \u0414\u043E\u0431\u0430\u0432\u0438\u0442\u044C \u0440\u0435\u0434\u0430\u043A\u0442\u043E\u0440",
       "set.statusBar.name": "\u041F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u0442\u044C \u0440\u0435\u0434\u0430\u043A\u0442\u043E\u0440 \u0432 \u0441\u0442\u0430\u0442\u0443\u0441-\u0431\u0430\u0440\u0435",
       "set.statusBar.desc": "\u041F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u0442\u044C \u0430\u043A\u0442\u0438\u0432\u043D\u044B\u0439 \u043F\u0440\u0435\u0441\u0435\u0442 \u0440\u0435\u0434\u0430\u043A\u0442\u043E\u0440\u0430 \u0432 \u0441\u0442\u0430\u0442\u0443\u0441-\u0431\u0430\u0440\u0435; \u043A\u043B\u0438\u043A \u043F\u043E \u043D\u0435\u043C\u0443 \u043C\u0435\u043D\u044F\u0435\u0442 \u0440\u0435\u0434\u0430\u043A\u0442\u043E\u0440 \u0431\u0435\u0437 \u0432\u0445\u043E\u0434\u0430 \u0432 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438.",
@@ -5257,6 +5395,7 @@ var { registerActions, menuActions } = require_actions();
 var { LINK_ACTIONS } = require_link_actions();
 var { ownsLink } = require_link_owner();
 var { resolveGit, resolveGitDir } = require_git();
+var { createFqnTracker } = require_fqn();
 var OWNER = "code";
 var SIBLING_ID = "reference-linker";
 var GIT_PLACEHOLDER = /{(?:gitRemote|gitSha|gitBranch)}/;
@@ -5668,7 +5807,10 @@ var CodeLinkerPlugin = class extends Plugin {
       if (!enabled.has(lang.id))
         continue;
       const pats = lang.patterns.map((p) => [p.regex.source, p.regex.flags, p.kind, p.kindGroup, p.nameGroup]);
-      parts.push([lang.id, lang.extensions, pats]);
+      const part = [lang.id, lang.extensions, pats];
+      if (lang.fqn)
+        part.push([lang.fqn.package ? lang.fqn.package.source : "", lang.fqn.separator, [...lang.fqn.containers]]);
+      parts.push(part);
     }
     return JSON.stringify([this.settings.maxFileSizeKb, parts]);
   }
@@ -6118,8 +6260,11 @@ var CodeLinkerPlugin = class extends Plugin {
       const patterns = [];
       for (const p of def.patterns || []) {
         try {
+          const flags = p.flags || "";
+          const wantsFqn = def.fqn && typeof def.fqn === "object";
+          const withIndices = wantsFqn && !flags.includes("d") ? flags + "d" : flags;
           patterns.push({
-            regex: new RegExp(p.re, p.flags || ""),
+            regex: new RegExp(p.re, withIndices),
             kind: p.kind,
             kindGroup: p.kindGroup,
             nameGroup: p.nameGroup
@@ -6128,8 +6273,24 @@ var CodeLinkerPlugin = class extends Plugin {
           this.languageErrors.push({ id: def.id, error: `bad regex: ${e.message}` });
         }
       }
+      let fqn = null;
+      if (def.fqn && typeof def.fqn === "object") {
+        let packageRe = null;
+        if (typeof def.fqn.package === "string") {
+          try {
+            packageRe = new RegExp(def.fqn.package);
+          } catch (e) {
+            this.languageErrors.push({ id: def.id, error: `bad fqn package regex: ${e.message}` });
+          }
+        }
+        fqn = {
+          package: packageRe,
+          separator: typeof def.fqn.separator === "string" && def.fqn.separator ? def.fqn.separator : ".",
+          containers: new Set(Array.isArray(def.fqn.containers) ? def.fqn.containers.map(String) : [])
+        };
+      }
       const prism = typeof def.prism === "string" ? def.prism.trim() : "";
-      out.push({ id: def.id, name: def.name || def.id, extensions, patterns, prism });
+      out.push({ id: def.id, name: def.name || def.id, extensions, patterns, prism, fqn });
     }
     this.languages = out;
   }
@@ -6281,28 +6442,57 @@ var CodeLinkerPlugin = class extends Plugin {
     return new Promise((resolve, reject) => {
       const stream = fs.createReadStream(abs, { encoding: "utf8" });
       const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+      const trackers = /* @__PURE__ */ new Map();
+      for (const lang of langs) {
+        const tracker = createFqnTracker(lang);
+        if (tracker)
+          trackers.set(lang.id, tracker);
+      }
+      const base = nodePath.basename(rel).replace(/\.[^.]+$/, "");
       let i = 0;
       rl.on("line", (line) => {
         i++;
-        if (line.length > MAX_PARSE_LINE_LENGTH)
-          return;
-        for (const lang of langs) {
-          for (const p of lang.patterns) {
-            p.regex.lastIndex = 0;
-            const m = p.regex.exec(line);
-            if (!m)
-              continue;
-            let name, kind;
-            if (p.kindGroup != null) {
-              kind = m[p.kindGroup];
-              name = m[p.nameGroup != null ? p.nameGroup : 2];
-            } else {
-              kind = p.kind || "type";
-              name = m[p.nameGroup != null ? p.nameGroup : 1];
+        const decls = [];
+        for (const tracker of trackers.values())
+          tracker.beginLine(line);
+        if (line.length <= MAX_PARSE_LINE_LENGTH) {
+          for (const lang of langs) {
+            for (const p of lang.patterns) {
+              p.regex.lastIndex = 0;
+              const m = p.regex.exec(line);
+              if (!m)
+                continue;
+              let name, kind, end;
+              if (p.kindGroup != null) {
+                kind = m[p.kindGroup];
+                const ng = p.nameGroup != null ? p.nameGroup : 2;
+                name = m[ng];
+                end = m.indices && m.indices[ng] ? m.indices[ng][1] : null;
+              } else {
+                kind = p.kind || "type";
+                const ng = p.nameGroup != null ? p.nameGroup : 1;
+                name = m[ng];
+                end = m.indices && m.indices[ng] ? m.indices[ng][1] : null;
+              }
+              if (!name)
+                continue;
+              const tracker = trackers.get(lang.id);
+              const entry = { name, kind, lang: lang.id, path: rel, line: i };
+              if (tracker) {
+                entry.fqn = tracker.fqnFor(name);
+                decls.push({ lang: lang.id, kind, name, end });
+                if (tracker.atTopLevel() && tracker.isContainer(kind) && name === base && entries[0] && entries[0].kind === "file") {
+                  entries[0].fqn = entry.fqn;
+                }
+              }
+              entries.push(entry);
             }
-            if (name)
-              entries.push({ name, kind, lang: lang.id, path: rel, line: i });
           }
+        }
+        for (const lang of langs) {
+          const tracker = trackers.get(lang.id);
+          if (tracker)
+            tracker.endLine(line, decls.filter((d) => d.lang === lang.id));
         }
       });
       rl.on("close", resolve);
@@ -6329,7 +6519,7 @@ var CodeLinkerPlugin = class extends Plugin {
     const git = GIT_PLACEHOLDER.test(tpl) ? resolveGit(absFs) : null;
     const relPath = git ? nodePath.relative(git.repoRoot, absFs).split(nodePath.sep).join("/") : e.path;
     const encPath = (p) => p.split("/").map(encodeURIComponent).join("/");
-    return tpl.replace(/{abs}/g, encodeURI(absFwd)).replace(/{path}/g, encPath(relPath)).replace(/{line}/g, line).replace(/{name}/g, encodeURIComponent(e.name)).replace(/{project}/g, encodeURIComponent(project)).replace(/{(?:jetbrainsProduct|product)}/g, product).replace(/{gitRemote}/g, git ? git.remote : "").replace(/{gitSha}/g, git ? git.sha : "").replace(/{gitBranch}/g, git ? git.branch || git.sha : "");
+    return tpl.replace(/{abs}/g, encodeURI(absFwd)).replace(/{path}/g, encPath(relPath)).replace(/{line}/g, line).replace(/{name}/g, encodeURIComponent(e.name)).replace(/{project}/g, encodeURIComponent(project)).replace(/{fqn}/g, encodeURIComponent(e.fqn || e.name)).replace(/{(?:jetbrainsProduct|product)}/g, product).replace(/{gitRemote}/g, git ? git.remote : "").replace(/{gitSha}/g, git ? git.sha : "").replace(/{gitBranch}/g, git ? git.branch || git.sha : "");
   }
   // True (and warns) when a permalink preset has no git repo to fill {remote}/{sha}.
   gitTemplateBlocked(e, template) {

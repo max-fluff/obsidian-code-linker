@@ -24,6 +24,10 @@ example.
   (the kind is read from the match) or `kind` (a fixed label) + `nameGroup`
   (defaults to group 1). `flags` is optional. Backslashes are double-escaped
   because it's JSON.
+- `fqn` — optional fully-qualified-name tracking for the `{fqn}` URI placeholder:
+  `package` (a regex whose group 1 is the package/namespace prefix), `separator`
+  (default `.`) and `containers` (the declaration kinds that open a named scope,
+  e.g. `["class", "interface", "enum", "record"]`). Built-in Java uses it.
 
 To add one: drop `<id>.json` here, list it in
 [`src/builtin-languages.js`](../src/builtin-languages.js), then `npm run build`.
