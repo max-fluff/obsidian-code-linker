@@ -381,6 +381,7 @@ The permalink presets read `.git` (no git binary) to fill `{gitRemote}`, `{gitSh
 | `{root}` | The absolute code root, filled in when the link opens — see [Portable `{root}` links](#portable-root-links) | `C:/Users/you/code` |
 | `{line}` | The declaration's line | `5` |
 | `{name}` | The symbol (or file) name | `HttpClient` |
+| `{fqn}` | Fully-qualified name — package, enclosing types and the symbol — for languages that track it (Java is built in); otherwise the `{name}` value | `com.example.HttpClient.send` |
 | `{project}` | First path segment (an IDE "project" guess) | `src` |
 | `{jetbrainsProduct}` | The chosen JetBrains IDE; any template using it gets the IDE picker | `webstorm` |
 | `{gitRemote}` | The repo's remote as an `https://` base | `https://github.com/org/repo` |
@@ -407,7 +408,7 @@ The in-memory index is exposed at `app.plugins.plugins['code-linker'].api`, so o
 
 | Method | Returns |
 | --- | --- |
-| `getEntries()` | every entry — `{ name, kind, lang, path, line }` |
+| `getEntries()` | every entry — `{ name, kind, lang, path, line }`, plus `fqn` for languages that track it |
 | `getFiles()` | one row per file — `{ name, path, lang, entries }` |
 | `getStats()` | `{ files, entries, byLang, byKind }` |
 | `getLanguages()` | enabled languages — `{ id, name, extensions }` |

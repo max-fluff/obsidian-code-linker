@@ -10,8 +10,13 @@ const { bindingOwner, ownsBinding } = require('./shared/binding');
 
 const OWNER = 'code';
 
-// A plain copy of an index entry, so a consumer can't mutate our live index.
-const pick = (e) => ({ name: e.name, kind: e.kind, lang: e.lang, path: e.path, line: e.line });
+// A plain copy of an index entry, so a consumer can't mutate our live index. `fqn` is
+// present only for languages that track fully-qualified names (currently Java).
+const pick = (e) => {
+  const out = { name: e.name, kind: e.kind, lang: e.lang, path: e.path, line: e.line };
+  if (e.fqn) out.fqn = e.fqn;
+  return out;
+};
 
 module.exports = {
   buildApi() {
@@ -20,7 +25,7 @@ module.exports = {
       version: this.manifest.version,
       codeRoot: () => this.codeRoot(),
 
-      // Every indexed entry: { name, kind, lang, path, line }.
+      // Every indexed entry: { name, kind, lang, path, line, fqn? }.
       getEntries: () => this.index.map(pick),
 
       // One row per indexed file: { name, path, lang, entries }.

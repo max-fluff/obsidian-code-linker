@@ -173,7 +173,7 @@ module.exports = {
   'set.shownPresets.count': 'показано: {shown} из {total}',
   'set.shownPresets.desc': 'Какие встроенные пресеты показываются в пикерах. Ваши редакторы показываются всегда.',
   'set.editors.name': 'Ваши редакторы',
-  'set.editors.desc': 'Именованные пресеты для списка выше. Плейсхолдеры: {abs} {path} {line} {name} {project} {jetbrainsProduct} {root} {gitRemote} {gitSha} {gitBranch}.',
+  'set.editors.desc': 'Именованные пресеты для списка выше. Плейсхолдеры: {abs} {path} {line} {name} {fqn} {project} {jetbrainsProduct} {root} {gitRemote} {gitSha} {gitBranch}.',
   'set.editors.add': '+ Добавить редактор',
   'set.statusBar.name': 'Показывать редактор в статус-баре',
   'set.statusBar.desc': 'Показывать активный пресет редактора в статус-баре; клик по нему меняет редактор без входа в настройки.',
