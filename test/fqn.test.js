@@ -94,6 +94,38 @@ class Second {
     assert.strictEqual(entry(entries, 'getSession').fqn, 'com.example.app.First.getSession');
   });
 
+  it('opens no scope for a declaration-like line in a comment or text block', async () => {
+    const plugin = await load();
+    const entries = await parseJava(plugin, `package com.example.app;
+/*
+  class of things
+*/
+public class First {
+    String s = """
+        class Fake {
+        """;
+    static class Inner {
+        void run() {}
+    }
+}
+`);
+    assert.strictEqual(entry(entries, 'First').fqn, 'com.example.app.First');
+    assert.strictEqual(entry(entries, 'run').fqn, 'com.example.app.First.Inner.run');
+  });
+
+  it('finds a record body past braces in its component annotations', async () => {
+    const plugin = await load();
+    const entries = await parseJava(plugin, `package com.example.app;
+public record Point(
+    @JsonAlias({"x", "left"}) int x,
+    int y
+) implements Shape {
+    void move() {}
+}
+`);
+    assert.strictEqual(entry(entries, 'move').fqn, 'com.example.app.Point.move');
+  });
+
   it('gives the file entry its top-level type FQN, and fills {fqn} in a URI', async () => {
     const plugin = await load();
     const entries = await parseJava(plugin, `package com.tengeer.springai.sessionmemory.controller;

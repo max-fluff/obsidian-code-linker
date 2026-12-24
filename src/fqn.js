@@ -2,16 +2,16 @@
 
 // Fully-qualified names for indexed declarations. A language opts in through an `fqn`
 // entry in its definition: a `package` regex (group 1 is the package/namespace prefix),
-// a `separator` and the declaration `kinds` that open a named scope. A member inside those
-// scopes is `package.Outer.Inner.member`; languages without the config keep `fqn`
-// undefined and the {fqn} template placeholder falls back to the plain symbol name.
+// a `separator` and the declaration kinds (`containers`) that open a named scope. A member
+// inside those scopes is `package.Outer.Inner.member`; languages without the config keep
+// `fqn` undefined and the {fqn} template placeholder falls back to the plain symbol name.
 //
 // Declarations are still found by the language regexes; this only keeps track of which
 // container bodies are open around them. Braces in comments and string/char literals
 // must not move that scope, so the brace scanner skips them. It is deliberately a small
 // line-oriented approximation of a lexer, not a compiler.
 
-// Report the opening/closing braces on a line with their column, carrying block-comment
+// Report the braces and parentheses on a line with their column, carrying block-comment
 // and text-block state across lines.
 function createBraceScanner() {
   let blockComment = false;
@@ -50,8 +50,7 @@ function createBraceScanner() {
           }
           continue;
         }
-        if (c === '{') out.push({ pos: i, delta: 1 });
-        else if (c === '}') out.push({ pos: i, delta: -1 });
+        if (c === '{' || c === '}' || c === '(' || c === ')') out.push({ pos: i, ch: c });
         i++;
       }
       return out;
@@ -68,7 +67,7 @@ function createFqnTracker(lang) {
   let pkg = '';
   let depth = 0;
   const scopes = []; // open container scopes: { name, depth }
-  const pending = []; // container declarations waiting for their body brace: { name, after }
+  const pending = []; // container declarations waiting for their body brace: { name, after, parens }
 
   return {
     // Read a package/namespace prefix before the line's declarations are named.
@@ -89,19 +88,24 @@ function createFqnTracker(lang) {
     },
     // Advance the scope over one line. `decls` are the { kind, name, end } matches read
     // from it; `end` is the column just past the name, so a brace in an annotation before
-    // the name is not mistaken for the container body.
+    // the name is not mistaken for the container body. Nor is one inside the parentheses
+    // after it: a record's components can carry annotations with braces of their own.
     endLine(line, decls) {
+      const inComment = braces.inComment(); // prose like "class of things" opens no scope
       for (const p of pending) p.after = 0; // a body brace may open on a later line
       for (const d of decls) {
-        if (containers.has(d.kind)) pending.push({ name: d.name, after: d.end != null ? d.end : 0 });
+        if (!inComment && containers.has(d.kind)) pending.push({ name: d.name, after: d.end != null ? d.end : 0, parens: 0 });
       }
       if (pending.length > 1) pending.sort((a, b) => a.after - b.after);
       for (const ev of braces.scan(line)) {
-        if (ev.delta > 0) {
+        const next = pending.length && pending[0].after <= ev.pos ? pending[0] : null;
+        if (ev.ch === '(') {
+          if (next) next.parens++;
+        } else if (ev.ch === ')') {
+          if (next) next.parens--;
+        } else if (ev.ch === '{') {
           depth++;
-          if (pending.length && pending[0].after <= ev.pos) {
-            scopes.push({ name: pending.shift().name, depth });
-          }
+          if (next && next.parens === 0) scopes.push({ name: pending.shift().name, depth });
         } else {
           depth = Math.max(0, depth - 1);
           while (scopes.length && scopes[scopes.length - 1].depth > depth) scopes.pop();

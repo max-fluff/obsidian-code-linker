@@ -1973,10 +1973,8 @@ var require_fqn = __commonJS({
               }
               continue;
             }
-            if (c === "{")
-              out.push({ pos: i, delta: 1 });
-            else if (c === "}")
-              out.push({ pos: i, delta: -1 });
+            if (c === "{" || c === "}" || c === "(" || c === ")")
+              out.push({ pos: i, ch: c });
             i++;
           }
           return out;
@@ -2014,22 +2012,30 @@ var require_fqn = __commonJS({
         },
         // Advance the scope over one line. `decls` are the { kind, name, end } matches read
         // from it; `end` is the column just past the name, so a brace in an annotation before
-        // the name is not mistaken for the container body.
+        // the name is not mistaken for the container body. Nor is one inside the parentheses
+        // after it: a record's components can carry annotations with braces of their own.
         endLine(line, decls) {
+          const inComment = braces.inComment();
           for (const p of pending)
             p.after = 0;
           for (const d of decls) {
-            if (containers.has(d.kind))
-              pending.push({ name: d.name, after: d.end != null ? d.end : 0 });
+            if (!inComment && containers.has(d.kind))
+              pending.push({ name: d.name, after: d.end != null ? d.end : 0, parens: 0 });
           }
           if (pending.length > 1)
             pending.sort((a, b) => a.after - b.after);
           for (const ev of braces.scan(line)) {
-            if (ev.delta > 0) {
+            const next = pending.length && pending[0].after <= ev.pos ? pending[0] : null;
+            if (ev.ch === "(") {
+              if (next)
+                next.parens++;
+            } else if (ev.ch === ")") {
+              if (next)
+                next.parens--;
+            } else if (ev.ch === "{") {
               depth++;
-              if (pending.length && pending[0].after <= ev.pos) {
+              if (next && next.parens === 0)
                 scopes.push({ name: pending.shift().name, depth });
-              }
             } else {
               depth = Math.max(0, depth - 1);
               while (scopes.length && scopes[scopes.length - 1].depth > depth)
